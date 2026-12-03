@@ -5,7 +5,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from spotipy.oauth2 import SpotifyOauthError
 
-from zhuk.spotify import TrackInfo, get_playlist, get_playlist_info, get_track
+from zhuk.spotify import TrackInfo, get_playlist_info, get_track
 
 
 class TestTrackInfo:
@@ -82,8 +82,10 @@ class TestGetPlaylist:
         mock_sp.next.return_value = None
         mock_build.return_value = mock_sp
 
-        tracks = get_playlist("https://open.spotify.com/playlist/pl123")
+        playlist = get_playlist_info("https://open.spotify.com/playlist/pl123")
+        tracks = playlist.tracks
 
+        assert playlist.name == "Playlist"
         assert len(tracks) == 2
         assert tracks[0].title == "Song A"
         assert tracks[1].title == "Song B"
@@ -113,8 +115,10 @@ class TestGetPlaylist:
         mock_sp.next.return_value = None
         mock_build.return_value = mock_sp
 
-        tracks = get_playlist("https://open.spotify.com/playlist/pl456")
+        playlist = get_playlist_info("https://open.spotify.com/playlist/pl456")
+        tracks = playlist.tracks
 
+        assert playlist.name == "Playlist"
         assert len(tracks) == 1
         assert tracks[0].title == "Real Song"
         assert tracks[0].album == "Real Album"
@@ -129,8 +133,10 @@ class TestGetPlaylist:
         mock_sp.next.return_value = page2
         mock_build.return_value = mock_sp
 
-        tracks = get_playlist("https://open.spotify.com/playlist/pl789")
+        playlist = get_playlist_info("https://open.spotify.com/playlist/pl789")
+        tracks = playlist.tracks
 
+        assert playlist.name == "Playlist"
         assert len(tracks) == 3
         assert [t.title for t in tracks] == ["Song 1", "Song 2", "Song 3"]
 

@@ -50,11 +50,6 @@ def get_track(url: str, client_id: str | None = None, redirect_uri: str | None =
     return None
 
 
-def get_playlist(url: str, client_id: str | None = None, redirect_uri: str | None = None) -> list[TrackInfo]:
-    """Return a list of :class:`TrackInfo` for every track in a Spotify playlist."""
-    return get_playlist_info(url, client_id, redirect_uri).tracks
-
-
 def get_playlist_info(
     url: str, client_id: str | None = None, redirect_uri: str | None = None
 ) -> PlaylistInfo:

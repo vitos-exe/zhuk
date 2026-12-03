@@ -66,7 +66,7 @@ def download(ctx, url: str, output: Path | None, jobs: int):
         print("Fetching playlist from Spotify…")
         playlist = get_playlist_info(url, client_id=client_id, redirect_uri=redirect_uri)
         tracks = playlist.tracks
-        output_dir = output or _playlist_output_dir(playlist.name)
+        output_dir = output or playlist_output_dir(playlist.name)
         print(f"Found {len(tracks)} track(s) in playlist.")
 
         missing, matched = find_missing_tracks(tracks, output_dir)
@@ -93,7 +93,7 @@ def download(ctx, url: str, output: Path | None, jobs: int):
         sys.exit(1)
 
 
-def _playlist_output_dir(name: str) -> Path:
+def playlist_output_dir(name: str) -> Path:
     """Use a safe single directory component derived from the playlist name."""
     directory_name = name.replace("/", "_").replace("\\", "_").strip()
     if directory_name in {"", ".", ".."}:

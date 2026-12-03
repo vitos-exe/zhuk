@@ -56,7 +56,9 @@ zhuk download https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M
 zhuk download https://open.spotify.com/track/4u7EnebtmKWzUH433cf5Qv --output ~/Music
 ```
 
-MP3 files are saved to the `downloads/` directory by default.
+Playlist MP3s are saved to a directory named after the playlist by default.
+Single-track MP3s are saved to `downloads/`. Use `--output` to choose a
+different directory.
 
 ## How it works
 

@@ -21,6 +21,14 @@ class TrackInfo:
         return f"{self.artist} - {self.title}"
 
 
+@dataclass
+class PlaylistInfo:
+    """Playlist name and its tracks."""
+
+    name: str
+    tracks: list[TrackInfo]
+
+
 def build_client(client_id: str | None = None, redirect_uri: str | None = None) -> spotipy.Spotify:
     auth_manager = SpotifyPKCE(
         client_id=client_id,
@@ -44,9 +52,17 @@ def get_track(url: str, client_id: str | None = None, redirect_uri: str | None =
 
 def get_playlist(url: str, client_id: str | None = None, redirect_uri: str | None = None) -> list[TrackInfo]:
     """Return a list of :class:`TrackInfo` for every track in a Spotify playlist."""
+    return get_playlist_info(url, client_id, redirect_uri).tracks
+
+
+def get_playlist_info(
+    url: str, client_id: str | None = None, redirect_uri: str | None = None
+) -> PlaylistInfo:
+    """Return the name and tracks for a Spotify playlist."""
     sp = build_client(client_id, redirect_uri)
     tracks: list[TrackInfo] = []
 
+    playlist = sp.playlist(url, fields="name")
     results = sp.playlist_tracks(url)
     while results:
         for item in results["items"]:
@@ -59,4 +75,4 @@ def get_playlist(url: str, client_id: str | None = None, redirect_uri: str | Non
             tracks.append(TrackInfo(title=title, artist=artist, album=album))
         results = sp.next(results) if results.get("next") else None
 
-    return tracks
+    return PlaylistInfo(name=playlist["name"], tracks=tracks)

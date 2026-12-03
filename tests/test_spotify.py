@@ -5,7 +5,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from spotipy.oauth2 import SpotifyOauthError
 
-from zhuk.spotify import TrackInfo, get_playlist, get_track
+from zhuk.spotify import TrackInfo, get_playlist, get_playlist_info, get_track
 
 
 class TestTrackInfo:
@@ -77,6 +77,7 @@ class TestGetPlaylist:
     @patch("zhuk.spotify.build_client")
     def test_single_page(self, mock_build):
         mock_sp = MagicMock()
+        mock_sp.playlist.return_value = {"name": "Playlist"}
         mock_sp.playlist_tracks.return_value = self._make_page(["Song A", "Song B"])
         mock_sp.next.return_value = None
         mock_build.return_value = mock_sp
@@ -88,10 +89,14 @@ class TestGetPlaylist:
         assert tracks[1].title == "Song B"
         assert tracks[0].album == "Album0"
         assert tracks[1].album == "Album1"
+        mock_sp.playlist.assert_called_once_with(
+            "https://open.spotify.com/playlist/pl123", fields="name"
+        )
 
     @patch("zhuk.spotify.build_client")
     def test_skips_null_tracks(self, mock_build):
         mock_sp = MagicMock()
+        mock_sp.playlist.return_value = {"name": "Playlist"}
         mock_sp.playlist_tracks.return_value = {
             "items": [
                 {"item": None},
@@ -119,6 +124,7 @@ class TestGetPlaylist:
         page1 = self._make_page(["Song 1", "Song 2"], next_url="next_url")
         page2 = self._make_page(["Song 3"])
         mock_sp = MagicMock()
+        mock_sp.playlist.return_value = {"name": "Playlist"}
         mock_sp.playlist_tracks.return_value = page1
         mock_sp.next.return_value = page2
         mock_build.return_value = mock_sp
@@ -127,6 +133,18 @@ class TestGetPlaylist:
 
         assert len(tracks) == 3
         assert [t.title for t in tracks] == ["Song 1", "Song 2", "Song 3"]
+
+    @patch("zhuk.spotify.build_client")
+    def test_returns_playlist_name_and_tracks(self, mock_build):
+        mock_sp = MagicMock()
+        mock_sp.playlist.return_value = {"name": "My Mix"}
+        mock_sp.playlist_tracks.return_value = self._make_page(["Song A"])
+        mock_build.return_value = mock_sp
+
+        playlist = get_playlist_info("https://open.spotify.com/playlist/pl123")
+
+        assert playlist.name == "My Mix"
+        assert [track.title for track in playlist.tracks] == ["Song A"]
 
 
 class TestBuildClient:

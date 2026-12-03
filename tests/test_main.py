@@ -7,7 +7,7 @@ from unittest.mock import patch
 from click.testing import CliRunner
 
 from zhuk.main import cli
-from zhuk.spotify import TrackInfo
+from zhuk.spotify import PlaylistInfo, TrackInfo
 
 
 class TestMainCLI:
@@ -23,22 +23,30 @@ class TestMainCLI:
         mock_get_track.assert_called_once_with("https://open.spotify.com/track/abc123", client_id=None, redirect_uri=None)
         mock_download.assert_called_once()
 
-    @patch("zhuk.main.get_playlist")
+    @patch("zhuk.main.get_playlist_info")
     @patch("zhuk.main.download_tracks")
-    def test_playlist_url_downloads_all_tracks(self, mock_download, mock_get_playlist):
-        mock_get_playlist.return_value = [
-            TrackInfo(title="Song A", artist="A"),
-            TrackInfo(title="Song B", artist="B"),
-        ]
+    def test_playlist_url_uses_playlist_name_for_default_output(self, mock_download, mock_get_playlist):
+        mock_get_playlist.return_value = PlaylistInfo(
+            name="My Mix",
+            tracks=[
+                TrackInfo(title="Song A", artist="A"),
+                TrackInfo(title="Song B", artist="B"),
+            ],
+        )
         mock_download.return_value = ["/downloads/Song A.mp3", "/downloads/Song B.mp3"]
 
         runner = CliRunner()
-        runner.invoke(cli, ['download', 'https://open.spotify.com/playlist/pl123'])
+        result = runner.invoke(cli, ['download', 'https://open.spotify.com/playlist/pl123'])
 
+        assert result.exit_code == 0
         mock_get_playlist.assert_called_once_with(
             "https://open.spotify.com/playlist/pl123", client_id=None, redirect_uri=None
         )
-        mock_download.assert_called_once()
+        mock_download.assert_called_once_with(
+            mock_get_playlist.return_value.tracks,
+            output_dir=Path("My Mix"),
+            max_workers=4,
+        )
 
     def test_invalid_url_exits_with_error(self):
         runner = CliRunner()
@@ -91,7 +99,7 @@ class TestMainCLI:
         assert "Skipping (already exists)" in result.output
         mock_download.assert_not_called()
 
-    @patch("zhuk.main.get_playlist")
+    @patch("zhuk.main.get_playlist_info")
     @patch("zhuk.main.find_missing_tracks")
     @patch("zhuk.main.download_tracks")
     def test_playlist_partially_exists_skips_some(self, mock_download, mock_find_missing, mock_get_playlist):
@@ -99,7 +107,7 @@ class TestMainCLI:
             TrackInfo(title="Song A", artist="A"),
             TrackInfo(title="Song B", artist="B"),
         ]
-        mock_get_playlist.return_value = tracks
+        mock_get_playlist.return_value = PlaylistInfo(name="My Mix", tracks=tracks)
         from zhuk.matcher import LocalTrack
         matched = [(tracks[0], LocalTrack(filepath="downloads/A.mp3", title="Song A", artist="A"))]
         missing = [tracks[1]]
@@ -111,16 +119,14 @@ class TestMainCLI:
 
         assert "Skipping 1 track(s) already in" in result.output
         assert "Starting download of 1 missing track(s)" in result.output
-        mock_download.assert_called_once_with(
-            missing, output_dir=Path("downloads").resolve(), max_workers=4
-        )
+        mock_download.assert_called_once_with(missing, output_dir=Path("My Mix"), max_workers=4)
 
-    @patch("zhuk.main.get_playlist")
+    @patch("zhuk.main.get_playlist_info")
     @patch("zhuk.main.find_missing_tracks")
     @patch("zhuk.main.download_tracks")
     def test_playlist_all_exist_skips_all(self, mock_download, mock_find_missing, mock_get_playlist):
         tracks = [TrackInfo(title="Song A", artist="A")]
-        mock_get_playlist.return_value = tracks
+        mock_get_playlist.return_value = PlaylistInfo(name="My Mix", tracks=tracks)
         from zhuk.matcher import LocalTrack
         mock_find_missing.return_value = ([], [(tracks[0], LocalTrack(filepath="downloads/A.mp3", title="Song A", artist="A"))])
 
@@ -130,10 +136,12 @@ class TestMainCLI:
         assert "All tracks already downloaded" in result.output
         mock_download.assert_not_called()
 
-    @patch("zhuk.main.get_playlist")
+    @patch("zhuk.main.get_playlist_info")
     @patch("zhuk.main.download_tracks")
     def test_playlist_download_error_is_skipped(self, mock_download, mock_get_playlist):
-        mock_get_playlist.return_value = [TrackInfo(title="Song A", artist="A")]
+        mock_get_playlist.return_value = PlaylistInfo(
+            name="My Mix", tracks=[TrackInfo(title="Song A", artist="A")]
+        )
         mock_download.return_value = []
 
         runner = CliRunner()

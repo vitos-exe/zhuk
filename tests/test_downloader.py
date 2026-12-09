@@ -134,6 +134,8 @@ class TestDownloadTrack:
         postprocessors = captured_opts.get("postprocessors", [])
         codecs = [pp.get("preferredcodec") for pp in postprocessors]
         assert "mp3" in codecs
+        assert {"key": "EmbedThumbnail"} in postprocessors
+        assert captured_opts["writethumbnail"] is True
 
     @patch("zhuk.downloader.write_id3_tags")
     @patch("zhuk.downloader.yt_dlp.YoutubeDL")

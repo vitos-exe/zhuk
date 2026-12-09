@@ -64,7 +64,7 @@ different directory.
 
 1. **Spotify metadata** – `spotipy` calls the Spotify Web API using a PKCE auth flow (opens a browser on first run) to retrieve the track title and primary artist name.
 2. **YouTube search & download** – `yt-dlp` searches YouTube for `"<artist> - <title>"` and downloads the best audio stream.
-3. **MP3 conversion** – `yt-dlp` post-processes the audio with FFmpeg to produce a 192 kbps MP3 file.
+3. **MP3 conversion and cover art** – `yt-dlp` uses FFmpeg to produce a 192 kbps MP3 file and embeds the YouTube thumbnail as its cover art.
 
 ## Development
 

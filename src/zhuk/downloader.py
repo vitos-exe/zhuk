@@ -48,8 +48,10 @@ def download_track(track: TrackInfo, output_dir: Path = DEFAULT_OUTPUT_DIR) -> s
                 "key": "FFmpegExtractAudio",
                 "preferredcodec": "mp3",
                 "preferredquality": "192",
-            }
+            },
+            {"key": "EmbedThumbnail"},
         ],
+        "writethumbnail": True,
         "default_search": "ytsearch1",
         "noplaylist": True,
     }

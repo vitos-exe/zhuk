@@ -3,13 +3,19 @@
 import os
 import shutil
 import subprocess
-from unittest.mock import MagicMock, patch
+from unittest.mock import ANY, MagicMock, patch
 
 import mutagen.id3
 import pytest
 from yt_dlp.utils import DownloadError
 
-from zhuk.downloader import COVER_FFMPEG_ARGS, download_track, download_tracks, write_id3_tags
+from zhuk.downloader import (
+    COVER_FFMPEG_ARGS,
+    download_track,
+    download_tracks,
+    format_download_status,
+    write_id3_tags,
+)
 from zhuk.spotify import TrackInfo
 
 
@@ -227,6 +233,49 @@ class TestDownloadTrack:
         mock_write_tags.assert_not_called()
 
 
+class TestProgressReporting:
+    @patch("zhuk.downloader.write_id3_tags")
+    @patch("zhuk.downloader.yt_dlp.YoutubeDL")
+    def test_hooks_update_progress_task(self, mock_ydl_cls, mock_write_tags, tmp_path):
+        track = TrackInfo(title="Song", artist="Artist")
+        progress = MagicMock()
+        progress.add_task.return_value = 7
+
+        def run_hooks(opts):
+            def extract_info(query, download):
+                opts["progress_hooks"][0](
+                    {"status": "downloading", "downloaded_bytes": 500, "total_bytes": 1000}
+                )
+                opts["postprocessor_hooks"][0](
+                    {"status": "started", "postprocessor": "ExtractAudio"}
+                )
+                return {"title": "Song", "ext": "webm"}
+
+            mock_ydl = MagicMock()
+            mock_ydl.extract_info.side_effect = extract_info
+            mock_ydl.prepare_filename.return_value = str(tmp_path / "Song.webm")
+            mock_ydl_cls.return_value.__enter__ = lambda s: mock_ydl
+            mock_ydl_cls.return_value.__exit__ = MagicMock(return_value=False)
+            return mock_ydl_cls.return_value
+
+        mock_ydl_cls.side_effect = run_hooks
+
+        download_track(track, output_dir=str(tmp_path), progress=progress)
+
+        progress.update.assert_any_call(7, completed=500, total=1000, status="500 bytes / 1.0 kB")
+        progress.update.assert_any_call(7, status="converting to MP3")
+        progress.remove_task.assert_called_once_with(7)
+
+    def test_format_download_status(self):
+        status = format_download_status(
+            {"downloaded_bytes": 1_200_000, "total_bytes_estimate": 4_300_000, "speed": 512_000.0}
+        )
+        assert status == "1.2 MB / 4.3 MB • 512.0 kB/s"
+
+    def test_format_download_status_without_total(self):
+        assert format_download_status({"downloaded_bytes": 2000}) == "2.0 kB"
+
+
 class TestDownloadTracks:
     @patch("zhuk.downloader.download_track")
     def test_downloads_all_tracks(self, mock_download_track, tmp_path):
@@ -234,14 +283,14 @@ class TestDownloadTracks:
             TrackInfo(title="Song A", artist="Artist A"),
             TrackInfo(title="Song B", artist="Artist B"),
         ]
-        mock_download_track.side_effect = lambda track, output_dir: f"/out/{track.title}.mp3"
+        mock_download_track.side_effect = lambda track, output_dir, progress: f"/out/{track.title}.mp3"
 
         paths = download_tracks(tracks, output_dir=str(tmp_path))
 
         assert paths == ["/out/Song A.mp3", "/out/Song B.mp3"]
         assert mock_download_track.call_count == 2
-        mock_download_track.assert_any_call(tracks[0], output_dir=str(tmp_path))
-        mock_download_track.assert_any_call(tracks[1], output_dir=str(tmp_path))
+        mock_download_track.assert_any_call(tracks[0], output_dir=str(tmp_path), progress=ANY)
+        mock_download_track.assert_any_call(tracks[1], output_dir=str(tmp_path), progress=ANY)
 
     @patch("zhuk.downloader.download_track")
     def test_empty_list(self, mock_download_track, tmp_path):
@@ -257,7 +306,7 @@ class TestDownloadTracks:
         ]
         failed = {"Song B"}
         mock_download_track.side_effect = (
-            lambda track, output_dir: None if track.title in failed else f"/out/{track.title}.mp3"
+            lambda track, output_dir, progress: None if track.title in failed else f"/out/{track.title}.mp3"
         )
 
         paths = download_tracks(tracks, output_dir=str(tmp_path))
@@ -267,7 +316,7 @@ class TestDownloadTracks:
     @patch("zhuk.downloader.download_track")
     def test_preserves_order_with_parallel_workers(self, mock_download_track, tmp_path):
         tracks = [TrackInfo(title=f"Song {i}", artist="Artist") for i in range(10)]
-        mock_download_track.side_effect = lambda track, output_dir: f"/out/{track.title}.mp3"
+        mock_download_track.side_effect = lambda track, output_dir, progress: f"/out/{track.title}.mp3"
 
         paths = download_tracks(tracks, output_dir=str(tmp_path), max_workers=4)
 
@@ -276,7 +325,7 @@ class TestDownloadTracks:
     @patch("zhuk.downloader.download_track")
     def test_caps_workers_to_track_count(self, mock_download_track, tmp_path):
         tracks = [TrackInfo(title="Song A", artist="Artist A")]
-        mock_download_track.side_effect = lambda track, output_dir: f"/out/{track.title}.mp3"
+        mock_download_track.side_effect = lambda track, output_dir, progress: f"/out/{track.title}.mp3"
 
         paths = download_tracks(tracks, output_dir=str(tmp_path), max_workers=8)
 

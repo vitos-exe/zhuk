@@ -132,6 +132,8 @@ def download_track(
         "postprocessor_args": {"embedthumbnail+ffmpeg_o": COVER_FFMPEG_ARGS},
         "default_search": "ytsearch1",
         "noplaylist": True,
+        # quiet alone does not hide yt-dlp's own progress line, which garbles the rich display.
+        "noprogress": True,
         "progress_hooks": [on_download],
         "postprocessor_hooks": [on_postprocess],
     }

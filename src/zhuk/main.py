@@ -86,10 +86,7 @@ def download(ctx, url: str, output: Path | None, jobs: int):
             return
 
         print(f"Downloading: {track.search_query()}")
-        path = download_track(track, output_dir=output_dir)
-        if path is None:
-            return
-        print(f"  ✓ {path}")
+        download_track(track, output_dir=output_dir)
     else:
         print("Fetching playlist from Spotify…")
         playlist = get_playlist_info(url, client_id=ctx.obj['client_id'], redirect_uri=ctx.obj['redirect_uri'])
@@ -108,9 +105,7 @@ def download(ctx, url: str, output: Path | None, jobs: int):
             return
 
         print(f"Starting download of {len(missing)} missing track(s)…")
-        paths = download_tracks(missing, output_dir=output_dir, max_workers=jobs)
-        for path in paths:
-            print(f"  ✓ {path}")
+        download_tracks(missing, output_dir=output_dir, max_workers=jobs)
 
 
 def playlist_output_dir(name: str) -> Path:

@@ -6,15 +6,26 @@ from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import sys
+from threading import Lock
 
 import mutagen.id3
 import yt_dlp
+from rich.console import Console
+from rich.filesize import decimal
+from rich.markup import escape
+from rich.progress import BarColumn, Progress, SpinnerColumn, TaskProgressColumn, TextColumn
 from yt_dlp.utils import DownloadError
 
 from zhuk.spotify import TrackInfo
 
 DEFAULT_OUTPUT_DIR = Path("downloads")
 DEFAULT_MAX_WORKERS = 4
+
+# yt-dlp postprocessor names mapped to the status shown while they run.
+POSTPROCESSOR_STATUS = {
+    "ExtractAudio": "converting to MP3",
+    "EmbedThumbnail": "embedding cover",
+}
 
 
 
@@ -28,6 +39,29 @@ COVER_FFMPEG_ARGS = [
     "-c:v", "mjpeg", "-q:v", "2",
     "-vf", f"crop='min(iw,ih)':'min(iw,ih)',scale='min({MAX_COVER_SIZE},iw)':-1",
 ]
+
+
+def make_progress() -> Progress:
+    """Build the live download display; it renders on stderr like other diagnostics."""
+    return Progress(
+        SpinnerColumn(),
+        TextColumn("{task.description}"),
+        BarColumn(),
+        TaskProgressColumn(),
+        TextColumn("[dim]{task.fields[status]}"),
+        console=Console(stderr=True),
+    )
+
+
+def format_download_status(d: dict) -> str:
+    """Describe a yt-dlp download progress event, e.g. "1.2/4.3 MB • 512.0 kB/s"."""
+    total = d.get("total_bytes") or d.get("total_bytes_estimate")
+    status = decimal(d.get("downloaded_bytes") or 0)
+    if total:
+        status += f" / {decimal(int(total))}"
+    if d.get("speed"):
+        status += f" • {decimal(int(d['speed']))}/s"
+    return status
 
 
 def write_id3_tags(mp3_path: str, track: TrackInfo) -> None:
@@ -49,9 +83,35 @@ def write_id3_tags(mp3_path: str, track: TrackInfo) -> None:
     tags.save(mp3_path, v2_version=3)
 
 
-def download_track(track: TrackInfo, output_dir: Path = DEFAULT_OUTPUT_DIR) -> str | None:
-    """Search YouTube for track and download as MP3; returns the absolute path."""
+def download_track(
+    track: TrackInfo,
+    output_dir: Path = DEFAULT_OUTPUT_DIR,
+    progress: Progress | None = None,
+) -> str | None:
+    """Search YouTube for track and download as MP3; returns the absolute path.
+
+    Progress is reported as a task on *progress*; a display is created when none is given.
+    """
+    if progress is None:
+        with make_progress() as progress:
+            return download_track(track, output_dir=output_dir, progress=progress)
+
     os.makedirs(output_dir, exist_ok=True)
+    query = track.search_query()
+    task = progress.add_task(escape(query), total=None, status="searching YouTube")
+
+    def on_download(d: dict) -> None:
+        if d["status"] == "downloading":
+            total = d.get("total_bytes") or d.get("total_bytes_estimate")
+            progress.update(
+                task, completed=d.get("downloaded_bytes") or 0, total=total,
+                status=format_download_status(d),
+            )
+
+    def on_postprocess(d: dict) -> None:
+        status = POSTPROCESSOR_STATUS.get(d["postprocessor"])
+        if d["status"] == "started" and status:
+            progress.update(task, status=status)
 
     output_template = os.path.join(output_dir, "%(title)s.%(ext)s")
 
@@ -72,9 +132,10 @@ def download_track(track: TrackInfo, output_dir: Path = DEFAULT_OUTPUT_DIR) -> s
         "postprocessor_args": {"embedthumbnail+ffmpeg_o": COVER_FFMPEG_ARGS},
         "default_search": "ytsearch1",
         "noplaylist": True,
+        "progress_hooks": [on_download],
+        "postprocessor_hooks": [on_postprocess],
     }
 
-    query = track.search_query()
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             info = ydl.extract_info(query, download=True)
@@ -85,11 +146,15 @@ def download_track(track: TrackInfo, output_dir: Path = DEFAULT_OUTPUT_DIR) -> s
             base, _ = os.path.splitext(filename)
             mp3_path = base + ".mp3"
     except DownloadError as exc:
+        progress.remove_task(task)
         print(f"Error downloading '{query}': {exc}. Skipping.", file=sys.stderr)
         return None
 
+    progress.update(task, status="writing tags")
     mp3_path = os.path.abspath(mp3_path)
     write_id3_tags(mp3_path, track)
+    progress.remove_task(task)
+    progress.console.print(f"  [green]✓[/] {escape(mp3_path)}", highlight=False)
     return mp3_path
 
 
@@ -108,8 +173,20 @@ def download_tracks(
         return []
 
     workers = max(1, min(max_workers, len(tracks)))
-    with ThreadPoolExecutor(max_workers=workers) as executor:
-        results = executor.map(
-            lambda track: download_track(track, output_dir=output_dir), tracks
-        )
-        return [path for path in results if path is not None]
+    with make_progress() as progress:
+        overall = progress.add_task("[bold]Total", total=len(tracks), status=f"0/{len(tracks)} tracks")
+        lock = Lock()
+        finished = 0
+
+        def run(track: TrackInfo) -> str | None:
+            nonlocal finished
+            try:
+                return download_track(track, output_dir=output_dir, progress=progress)
+            finally:
+                with lock:
+                    finished += 1
+                    progress.update(overall, completed=finished, status=f"{finished}/{len(tracks)} tracks")
+
+        with ThreadPoolExecutor(max_workers=workers) as executor:
+            results = list(executor.map(run, tracks))
+    return [path for path in results if path is not None]

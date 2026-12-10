@@ -1,5 +1,6 @@
 """Unit tests for zhuk.main (CLI)."""
 
+import json
 import os
 from pathlib import Path
 from unittest.mock import patch
@@ -22,6 +23,67 @@ class TestMainCLI:
 
         mock_get_track.assert_called_once_with("https://open.spotify.com/track/abc123", client_id=None, redirect_uri=None)
         mock_download.assert_called_once()
+
+    @patch("zhuk.main.get_track")
+    @patch("zhuk.main.download_track")
+    def test_saved_config_is_used_when_options_are_missing(self, mock_download, mock_get_track, tmp_path, monkeypatch):
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+        config_file = tmp_path / "zhuk" / "config.json"
+        config_file.parent.mkdir()
+        config_file.write_text(json.dumps({"client_id": "saved-id", "redirect_uri": "saved-uri"}))
+        mock_get_track.return_value = TrackInfo(title="Song", artist="Artist")
+        mock_download.return_value = "/downloads/Song.mp3"
+
+        result = CliRunner().invoke(cli, ['download', 'https://open.spotify.com/track/abc123'])
+
+        assert result.exit_code == 0
+        mock_get_track.assert_called_once_with(
+            "https://open.spotify.com/track/abc123", client_id="saved-id", redirect_uri="saved-uri"
+        )
+
+    @patch("zhuk.main.get_track")
+    @patch("zhuk.main.download_track")
+    def test_cli_options_override_and_update_saved_config(self, mock_download, mock_get_track, tmp_path, monkeypatch):
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+        monkeypatch.setenv("SPOTIPY_CLIENT_ID", "environment-id")
+        config_file = tmp_path / "zhuk" / "config.json"
+        config_file.parent.mkdir()
+        config_file.write_text(json.dumps({"client_id": "saved-id", "redirect_uri": "saved-uri"}))
+        mock_get_track.return_value = TrackInfo(title="Song", artist="Artist")
+        mock_download.return_value = "/downloads/Song.mp3"
+
+        result = CliRunner().invoke(cli, [
+            "--client-id", "argument-id",
+            "download", "https://open.spotify.com/track/abc123",
+        ])
+
+        assert result.exit_code == 0
+        mock_get_track.assert_called_once_with(
+            "https://open.spotify.com/track/abc123", client_id="argument-id", redirect_uri="saved-uri"
+        )
+        assert json.loads(config_file.read_text()) == {
+            "client_id": "argument-id",
+            "redirect_uri": "saved-uri",
+        }
+
+    @patch("zhuk.main.get_track")
+    @patch("zhuk.main.download_track")
+    def test_environment_options_override_config_without_saving(self, mock_download, mock_get_track, tmp_path, monkeypatch):
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+        monkeypatch.setenv("SPOTIPY_CLIENT_ID", "environment-id")
+        config_file = tmp_path / "zhuk" / "config.json"
+        config_file.parent.mkdir()
+        config_file.write_text(json.dumps({"client_id": "saved-id"}))
+        mock_get_track.return_value = TrackInfo(title="Song", artist="Artist")
+        mock_download.return_value = "/downloads/Song.mp3"
+
+        result = CliRunner().invoke(cli, ['download', 'https://open.spotify.com/track/abc123'])
+
+        assert result.exit_code == 0
+        mock_get_track.assert_called_once_with(
+            "https://open.spotify.com/track/abc123", client_id="environment-id", redirect_uri=None
+        )
+        assert json.loads(config_file.read_text()) == {"client_id": "saved-id"}
 
     @patch("zhuk.main.get_playlist_info")
     @patch("zhuk.main.download_tracks")
@@ -149,3 +211,77 @@ class TestMainCLI:
 
         assert result.exit_code == 0
         assert "✓" not in result.output
+
+    @patch("zhuk.main.get_track")
+    @patch("zhuk.main.download_track")
+    def test_corrupt_config_warns_and_is_not_overwritten(self, mock_download, mock_get_track, tmp_path, monkeypatch):
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+        monkeypatch.setenv("SPOTIPY_CLIENT_ID", "environment-id")
+        config_file = tmp_path / "zhuk" / "config.json"
+        config_file.parent.mkdir()
+        config_file.write_text("{broken")
+        mock_get_track.return_value = TrackInfo(title="Song", artist="Artist")
+        mock_download.return_value = "/downloads/Song.mp3"
+
+        result = CliRunner().invoke(cli, [
+            "--client-id", "argument-id",
+            "download", "https://open.spotify.com/track/abc123",
+        ])
+
+        assert result.exit_code == 0
+        assert "Warning: Invalid JSON" in result.output
+        mock_get_track.assert_called_once_with(
+            "https://open.spotify.com/track/abc123", client_id="argument-id", redirect_uri=None
+        )
+        assert config_file.read_text() == "{broken"
+
+    @patch("zhuk.main.get_track")
+    @patch("zhuk.main.download_track")
+    def test_cli_settings_are_saved_even_for_invalid_url(self, mock_download, mock_get_track, tmp_path, monkeypatch):
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+        config_file = tmp_path / "zhuk" / "config.json"
+
+        result = CliRunner().invoke(cli, [
+            "--client-id", "argument-id",
+            "download", "https://example.com/not-spotify",
+        ])
+
+        assert result.exit_code == 1
+        assert json.loads(config_file.read_text()) == {"client_id": "argument-id"}
+        mock_get_track.assert_not_called()
+
+    @patch("zhuk.main.get_track")
+    @patch("zhuk.main.download_track")
+    def test_unchanged_cli_settings_do_not_rewrite_config(self, mock_download, mock_get_track, tmp_path, monkeypatch):
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+        config_file = tmp_path / "zhuk" / "config.json"
+        config_file.parent.mkdir()
+        config_file.write_text(json.dumps({"client_id": "saved-id"}))
+        mtime = config_file.stat().st_mtime_ns
+        mock_get_track.return_value = TrackInfo(title="Song", artist="Artist")
+        mock_download.return_value = "/downloads/Song.mp3"
+
+        result = CliRunner().invoke(cli, [
+            "--client-id", "saved-id",
+            "download", "https://open.spotify.com/track/abc123",
+        ])
+
+        assert result.exit_code == 0
+        assert config_file.stat().st_mtime_ns == mtime
+
+    @patch("zhuk.main.get_track")
+    @patch("zhuk.main.download_track")
+    def test_save_failure_warns_without_aborting(self, mock_download, mock_get_track, tmp_path, monkeypatch):
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+        mock_get_track.return_value = TrackInfo(title="Song", artist="Artist")
+        mock_download.return_value = "/downloads/Song.mp3"
+
+        with patch("zhuk.config.os.open", side_effect=OSError("read-only")):
+            result = CliRunner().invoke(cli, [
+                "--client-id", "argument-id",
+                "download", "https://open.spotify.com/track/abc123",
+            ])
+
+        assert result.exit_code == 0
+        assert "Warning: Cannot write config file" in result.output
+        mock_download.assert_called_once()

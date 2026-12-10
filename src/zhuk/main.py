@@ -3,6 +3,7 @@ from pathlib import Path
 
 import click
 
+from zhuk.config import ConfigError, load_config, save_config
 from zhuk.downloader import DEFAULT_MAX_WORKERS, DEFAULT_OUTPUT_DIR, download_track, download_tracks
 from zhuk.matcher import find_missing_tracks
 from zhuk.spotify import get_playlist_info, get_track
@@ -17,8 +18,28 @@ PLAYLIST_URL_HINT = "open.spotify.com/playlist/"
 @click.pass_context
 def cli(ctx, client_id, redirect_uri):
     ctx.ensure_object(dict)
-    ctx.obj['client_id'] = client_id
-    ctx.obj['redirect_uri'] = redirect_uri
+    try:
+        saved = load_config()
+    except ConfigError as exc:
+        click.echo(f"Warning: {exc} Saved settings are ignored.", err=True)
+        saved = {}
+
+    # Click has already applied CLI and env values, so saved settings only fill the gaps.
+    ctx.obj.update(
+        client_id=client_id or saved.get('client_id'),
+        redirect_uri=redirect_uri or saved.get('redirect_uri'),
+    )
+
+    # Only values typed on the command line are persisted; env and saved values are not.
+    typed = {
+        name: value
+        for name, value in (('client_id', client_id), ('redirect_uri', redirect_uri))
+        if ctx.get_parameter_source(name) == click.core.ParameterSource.COMMANDLINE
+    }
+    try:
+        save_config(typed)
+    except ConfigError as exc:
+        click.echo(f"Warning: {exc} Settings were not saved.", err=True)
 
 
 @click.command()
@@ -42,12 +63,19 @@ def download(ctx, url: str, output: Path | None, jobs: int):
     """
     Download a Spotify track or playlist via URL as MP3 from YouTube
     """
-    client_id = ctx.obj.get('client_id')
-    redirect_uri = ctx.obj.get('redirect_uri')
+    if TRACK_URL_HINT not in url and PLAYLIST_URL_HINT not in url:
+        print(
+            "Error: URL must be a Spotify track or playlist URL.\n"
+            "  Track:    https://open.spotify.com/track/<id>\n"
+            "  Playlist: https://open.spotify.com/playlist/<id>",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
     if TRACK_URL_HINT in url:
         output_dir = output or DEFAULT_OUTPUT_DIR
         print("Fetching track from Spotify…")
-        track = get_track(url, client_id=client_id, redirect_uri=redirect_uri)
+        track = get_track(url, client_id=ctx.obj['client_id'], redirect_uri=ctx.obj['redirect_uri'])
         assert track is not None
 
         _, matched = find_missing_tracks([track], output_dir)
@@ -62,9 +90,9 @@ def download(ctx, url: str, output: Path | None, jobs: int):
         if path is None:
             return
         print(f"  ✓ {path}")
-    elif PLAYLIST_URL_HINT in url:
+    else:
         print("Fetching playlist from Spotify…")
-        playlist = get_playlist_info(url, client_id=client_id, redirect_uri=redirect_uri)
+        playlist = get_playlist_info(url, client_id=ctx.obj['client_id'], redirect_uri=ctx.obj['redirect_uri'])
         tracks = playlist.tracks
         output_dir = output or playlist_output_dir(playlist.name)
         print(f"Found {len(tracks)} track(s) in playlist.")
@@ -83,14 +111,6 @@ def download(ctx, url: str, output: Path | None, jobs: int):
         paths = download_tracks(missing, output_dir=output_dir, max_workers=jobs)
         for path in paths:
             print(f"  ✓ {path}")
-    else:
-        print(
-            "Error: URL must be a Spotify track or playlist URL.\n"
-            "  Track:    https://open.spotify.com/track/<id>\n"
-            "  Playlist: https://open.spotify.com/playlist/<id>",
-            file=sys.stderr,
-        )
-        sys.exit(1)
 
 
 def playlist_output_dir(name: str) -> Path:

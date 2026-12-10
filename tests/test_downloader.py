@@ -1,12 +1,15 @@
 """Unit tests for zhuk.downloader."""
 
 import os
+import shutil
+import subprocess
 from unittest.mock import MagicMock, patch
 
 import mutagen.id3
+import pytest
 from yt_dlp.utils import DownloadError
 
-from zhuk.downloader import download_track, download_tracks, write_id3_tags
+from zhuk.downloader import COVER_FFMPEG_ARGS, download_track, download_tracks, write_id3_tags
 from zhuk.spotify import TrackInfo
 
 
@@ -48,6 +51,58 @@ class TestWriteId3Tags:
         assert str(saved["TIT2"]) == "Song"
         assert str(saved["TPE1"]) == "Artist"
         assert str(saved["TALB"]) == "Album"
+
+    def test_saves_id3v23(self, tmp_path):
+        mp3_path = str(tmp_path / "song.mp3")
+        mutagen.id3.ID3().save(mp3_path)
+
+        write_id3_tags(mp3_path, TrackInfo(title="Song", artist="Artist"))
+
+        assert mutagen.id3.ID3(mp3_path).version == (2, 3, 0)
+
+    def test_keeps_cover_embedded_by_yt_dlp(self, tmp_path):
+        mp3_path = str(tmp_path / "song.mp3")
+        tags = mutagen.id3.ID3()
+        tags.add(mutagen.id3.APIC(encoding=0, mime="image/jpeg", type=3, desc="Album cover", data=b"jpeg-data"))
+        tags.save(mp3_path, v2_version=3)
+
+        write_id3_tags(mp3_path, TrackInfo(title="Song", artist="Artist"))
+
+        covers = mutagen.id3.ID3(mp3_path).getall("APIC")
+        assert [(c.mime, c.data) for c in covers] == [("image/jpeg", b"jpeg-data")]
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
+class TestCoverFfmpegArgs:
+    """Run the cover args through ffmpeg the way yt-dlp's EmbedThumbnail does."""
+
+    @staticmethod
+    def _convert(tmp_path, width: int, height: int) -> str:
+        source, cover = tmp_path / "thumb.png", tmp_path / "cover.jpg"
+        subprocess.run(
+            ["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", f"color=red:s={width}x{height}",
+             "-frames:v", "1", str(source)],
+            check=True,
+        )
+        subprocess.run(
+            ["ffmpeg", "-loglevel", "error", "-i", str(source), *COVER_FFMPEG_ARGS,
+             "-frames:v", "1", str(cover)],
+            check=True,
+        )
+        return subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries", "stream=codec_name,width,height",
+             "-of", "csv=p=0", str(cover)],
+            capture_output=True, text=True, check=True,
+        ).stdout.strip()
+
+    def test_crops_and_shrinks_large_widescreen_image(self, tmp_path):
+        assert self._convert(tmp_path, 1920, 1080) == "mjpeg,800,800"
+
+    def test_crops_youtube_thumbnail_to_square_jpeg(self, tmp_path):
+        assert self._convert(tmp_path, 1280, 720) == "mjpeg,720,720"
+
+    def test_does_not_upscale_small_images(self, tmp_path):
+        assert self._convert(tmp_path, 480, 360) == "mjpeg,360,360"
 
 
 class TestDownloadTrack:
@@ -136,6 +191,7 @@ class TestDownloadTrack:
         assert "mp3" in codecs
         assert {"key": "EmbedThumbnail"} in postprocessors
         assert captured_opts["writethumbnail"] is True
+        assert captured_opts["postprocessor_args"] == {"embedthumbnail+ffmpeg_o": COVER_FFMPEG_ARGS}
 
     @patch("zhuk.downloader.write_id3_tags")
     @patch("zhuk.downloader.yt_dlp.YoutubeDL")

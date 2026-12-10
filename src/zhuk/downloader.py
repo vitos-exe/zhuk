@@ -17,8 +17,25 @@ DEFAULT_OUTPUT_DIR = Path("downloads")
 DEFAULT_MAX_WORKERS = 4
 
 
+
+
+# Rekordbox and Pioneer players only show JPEG covers up to 800x800, but YouTube
+# thumbnails are 16:9 WebP/PNG. These ffmpeg output args are applied while
+# yt-dlp embeds the thumbnail: re-encode as JPEG, centre-crop to a square and cap at
+# 800px without upscaling. The quotes stop the commas in min() splitting the filter.
+MAX_COVER_SIZE = 800
+COVER_FFMPEG_ARGS = [
+    "-c:v", "mjpeg", "-q:v", "2",
+    "-vf", f"crop='min(iw,ih)':'min(iw,ih)',scale='min({MAX_COVER_SIZE},iw)':-1",
+]
+
+
 def write_id3_tags(mp3_path: str, track: TrackInfo) -> None:
-    """Embed ID3 title, artist and album tags into an MP3 file."""
+    """Embed ID3 title, artist and album tags into an MP3 file.
+
+    Tags are saved as ID3v2.3, the version yt-dlp writes and Pioneer documents for MP3;
+    mutagen would otherwise upgrade them to ID3v2.4 and Rekordbox may drop the artwork.
+    """
     try:
         tags = mutagen.id3.ID3(mp3_path)
     except mutagen.id3.ID3NoHeaderError:
@@ -29,7 +46,7 @@ def write_id3_tags(mp3_path: str, track: TrackInfo) -> None:
     if track.album:
         tags["TALB"] = mutagen.id3.TALB(encoding=3, text=track.album)
 
-    tags.save(mp3_path)
+    tags.save(mp3_path, v2_version=3)
 
 
 def download_track(track: TrackInfo, output_dir: Path = DEFAULT_OUTPUT_DIR) -> str | None:
@@ -52,6 +69,7 @@ def download_track(track: TrackInfo, output_dir: Path = DEFAULT_OUTPUT_DIR) -> s
             {"key": "EmbedThumbnail"},
         ],
         "writethumbnail": True,
+        "postprocessor_args": {"embedthumbnail+ffmpeg_o": COVER_FFMPEG_ARGS},
         "default_search": "ytsearch1",
         "noplaylist": True,
     }

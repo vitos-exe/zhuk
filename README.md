@@ -24,11 +24,18 @@ export SPOTIPY_CLIENT_ID=your_spotify_client_id
 export SPOTIPY_REDIRECT_URI=your_spotify_redirect_uri
 ```
 
-Or pass the client ID directly via the CLI:
+Or pass credentials directly via the CLI. Values passed this way are saved
+to `~/.config/zhuk/config.json` (or `$XDG_CONFIG_HOME/zhuk/config.json`) for
+future runs:
 
 ```bash
 zhuk --client-id your_spotify_client_id --redirect-uri your_redirect_uri download <url>
 ```
+
+Explicit CLI options take priority over environment variables, which take
+priority over values saved in the JSON config file. Environment variables are
+not written to the config file. Settings are merged individually, so passing
+one credential leaves the other saved setting unchanged.
 
 You can create a free Spotify application at <https://developer.spotify.com/dashboard>.
 

@@ -1,10 +1,9 @@
-import sys
 from pathlib import Path
 
 import click
 
 from zhuk.config import ConfigError, load_config, save_config
-from zhuk.downloader import DEFAULT_MAX_WORKERS, DEFAULT_OUTPUT_DIR, download_track, download_tracks
+from zhuk.downloader import DEFAULT_MAX_WORKERS, DEFAULT_OUTPUT_DIR, download_tracks
 from zhuk.matcher import find_missing_tracks
 from zhuk.spotify import get_playlist_info, get_track
 
@@ -61,56 +60,49 @@ def cli(ctx, client_id, redirect_uri):
 @click.pass_context
 def download(ctx, url: str, output: Path | None, jobs: int):
     """
-    Download a Spotify track or playlist via URL as MP3 from YouTube
+    Download a Spotify playlist via URL (single track URLs are deprecated) as MP3 from YouTube
     """
     if TRACK_URL_HINT not in url and PLAYLIST_URL_HINT not in url:
-        print(
-            "Error: URL must be a Spotify track or playlist URL.\n"
+        raise click.ClickException(
+            "URL must be a Spotify track or playlist URL.\n"
             "  Track:    https://open.spotify.com/track/<id>\n"
             "  Playlist: https://open.spotify.com/playlist/<id>",
-            file=sys.stderr,
         )
-        sys.exit(1)
 
+    kwargs = dict(client_id=ctx.obj['client_id'], redirect_uri=ctx.obj['redirect_uri'])
     if TRACK_URL_HINT in url:
-        output_dir = output or DEFAULT_OUTPUT_DIR
-        print("Fetching track from Spotify…")
-        track = get_track(url, client_id=ctx.obj['client_id'], redirect_uri=ctx.obj['redirect_uri'])
+        click.secho(
+            "Warning: downloading a single track is deprecated and will be removed; "
+            "it is now handled as a playlist with one track.",
+            fg="yellow",
+            err=True,
+        )
+        click.echo("Fetching track from Spotify…")
+        track = get_track(url, **kwargs)
         assert track is not None
-
-        _, matched = find_missing_tracks([track], output_dir)
-        if matched:
-            _, local = matched[0]
-            print(f"Skipping (already exists): {track.search_query()}")
-            print(f"  ✓ {local.filepath}")
-            return
-
-        print(f"Downloading: {track.search_query()}")
-        path = download_track(track, output_dir=output_dir)
-        if path is None:
-            return
-        print(f"  ✓ {path}")
+        tracks = [track]
+        output_dir = output or DEFAULT_OUTPUT_DIR
     else:
-        print("Fetching playlist from Spotify…")
-        playlist = get_playlist_info(url, client_id=ctx.obj['client_id'], redirect_uri=ctx.obj['redirect_uri'])
+        click.echo("Fetching playlist from Spotify…")
+        playlist = get_playlist_info(url, **kwargs)
         tracks = playlist.tracks
         output_dir = output or playlist_output_dir(playlist.name)
-        print(f"Found {len(tracks)} track(s) in playlist.")
+        click.echo(f"Found {len(tracks)} track(s) in playlist.")
 
-        missing, matched = find_missing_tracks(tracks, output_dir)
-        if matched:
-            print(f"Skipping {len(matched)} track(s) already in {output_dir}:")
-            for _, local in matched:
-                print(f"  ✓ {local.filepath}")
+    missing, matched = find_missing_tracks(tracks, output_dir)
+    if matched:
+        click.echo(f"Skipping {len(matched)} track(s) already in {output_dir}:")
+        for _, local in matched:
+            click.echo(f"  ✓ {local.filepath}")
 
-        if not missing:
-            print("All tracks already downloaded.")
-            return
+    if not missing:
+        click.echo("All tracks already downloaded.")
+        return
 
-        print(f"Starting download of {len(missing)} missing track(s)…")
-        paths = download_tracks(missing, output_dir=output_dir, max_workers=jobs)
-        for path in paths:
-            print(f"  ✓ {path}")
+    click.echo(f"Starting download of {len(missing)} missing track(s)…")
+    paths = download_tracks(missing, output_dir=output_dir, max_workers=jobs)
+    for path in paths:
+        click.echo(f"  ✓ {path}")
 
 
 def playlist_output_dir(name: str) -> Path:
